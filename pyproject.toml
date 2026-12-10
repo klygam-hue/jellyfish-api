@@ -4,16 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jellyfish-api"
-version = "1.0.0"
+version = "1.1.0"
 description = "HTTP API for jellyfish chess analysis, positional plans, and legal move search"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE.md", "THIRD_PARTY.md"]
-dependencies = ["chess==1.11.2", "starlette==0.52.1", "uvicorn==0.54.0"]
-
-[project.optional-dependencies]
-test = ["httpx==0.28.1"]
+dependencies = ["chess==1.11.2"]
 
 [project.urls]
 Repository = "https://github.com/klygam-hue/jellyfish-api"

@@ -13,7 +13,7 @@ cargo run --locked --release --manifest-path rust-api/Cargo.toml
 
 The Rust server was tested with Rust 1.100.1. On Windows, the native build script also supports a local Zig installation at `tools/cpp-toolchain/ziglang`. In the API repository, install it with `python -m pip install --target tools/cpp-toolchain -r requirements-build.txt`.
 
-The server listens on `http://127.0.0.1:8796` by default. Change the port with `--port`, or set `--engine-dir` to a trusted directory containing the native library and `build.json`. The server verifies the library checksum and ABI at startup. The existing Python launcher automatically uses the release Rust binary from the checkout when it is present.
+The server listens on `http://127.0.0.1:8796` by default. Change the port with `--port`, or set `--engine-dir` to a trusted directory containing the native library and `build.json`. The server verifies the library checksum and ABI at startup. After building, `python -m chess_engine.api` remains available as a launcher for the release Rust binary in the checkout.
 
 ## Requests
 
@@ -77,6 +77,7 @@ The default server accepts tokenless requests from the same computer. To accept 
 
 ```sh
 cargo test --locked --manifest-path rust-api/Cargo.toml
+python -m unittest discover -s tests -p test_rust_api.py -v
 ```
 
 jellyfish is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md) in the source distribution.
