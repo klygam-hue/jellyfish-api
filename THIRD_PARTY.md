@@ -31,3 +31,7 @@ when distributing compiled libraries.
 ## HTTP server
 
 The HTTP service depends on [Starlette](https://github.com/Kludex/starlette) (BSD-3-Clause) and [Uvicorn](https://github.com/Kludex/uvicorn) (BSD-3-Clause). Their notices are included in the installed distributions.
+
+## Rust API dependencies
+
+The Rust API uses [Axum](https://github.com/tokio-rs/axum) and [Tokio](https://github.com/tokio-rs/tokio), both under the MIT license. It uses [Shakmaty](https://github.com/niklasf/shakmaty) under GPL-3.0-or-later for chess rules and notation. The pinned dependencies and versions are listed in rust-api/Cargo.lock. Dependencies retain the licenses and notices in their respective published source packages.

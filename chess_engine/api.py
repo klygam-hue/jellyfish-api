@@ -6,6 +6,9 @@ import hmac
 from ipaddress import ip_address
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 import threading
 from uuid import uuid4
 
@@ -206,6 +209,11 @@ def create_app(*, token=None):
 
 
 def main(argv=None):
+    # Keep the existing command useful after building the Rust service in this checkout.
+    binary_name = "jellyfish-api.exe" if os.name == "nt" else "jellyfish-api"
+    binary = Path(__file__).resolve().parents[1] / "rust-api" / "target" / "release" / binary_name
+    if binary.is_file():
+        return subprocess.call([str(binary), *(sys.argv[1:] if argv is None else argv)])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8796)
@@ -225,4 +233,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

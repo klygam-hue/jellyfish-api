@@ -36,3 +36,5 @@ Thumbs.db
 /play.bat
 /desktop.bat
 /native/build/
+
+/rust-api/target/

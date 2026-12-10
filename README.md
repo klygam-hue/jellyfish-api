@@ -1,17 +1,19 @@
 # jellyfish API
 
-jellyfish exposes its chess engine through a stateless HTTP/JSON API. Send a position or a sequence of moves to get the side-to-move evaluation, its positional goal, and a searched move with a principal variation. The API uses the same planner as the game bot. Candidate moves describe the plan. The search compares legal replies and can select a different move for tactical reasons.
+jellyfish exposes its chess engine through a stateless HTTP/JSON API. The Rust server uses Axum for HTTP, Shakmaty for chess rules and notation, and the same C++ search core as the game bot. Send a position or a sequence of moves to get the side-to-move evaluation, a positional goal, and a searched move with a principal variation. Candidate moves describe the plan. The search compares legal replies and can select a different move for tactical reasons.
 
 ## Run locally
 
-Python 3.11 or later is required. Install the project and run:
+Build the native chess library once from the source checkout. This step uses Python 3.11 or later and a C++17 compiler. With GCC or Clang on `PATH`, run:
 
 ```sh
-python -m pip install .
-python -m chess_engine.api
+python native/build.py
+cargo run --locked --release --manifest-path rust-api/Cargo.toml
 ```
 
-The server listens on `http://127.0.0.1:8796` by default. Change the port with `--port`. The Python search core runs from the installed package. The optional C++ core can be built from a source checkout with a C++17 compiler using `python native/build.py`. Restart the server after building. Set `JELLYFISH_BACKEND=python` to select the portable implementation explicitly.
+The Rust server was tested with Rust 1.100.1. On Windows, the native build script also supports a local Zig installation at `tools/cpp-toolchain/ziglang`. In the API repository, install it with `python -m pip install --target tools/cpp-toolchain -r requirements-build.txt`.
+
+The server listens on `http://127.0.0.1:8796` by default. Change the port with `--port`, or set `--engine-dir` to a trusted directory containing the native library and `build.json`. The server verifies the library checksum and ABI at startup. The existing Python launcher automatically uses the release Rust binary from the checkout when it is present.
 
 ## Requests
 
@@ -65,7 +67,7 @@ Invoke-RestMethod -Uri http://127.0.0.1:8796/v1/analyze -Method Post `
 - `plan` gives one strategic goal and up to five legal candidates. Its candidates can be empty in tactical positions. On terminal positions `plan` is `null`.
 - `search` appears on `/v1/analyze`. It contains `best_move`, `score`, `variation`, `depth`, `nodes`, `elapsed_ms`, and `stopped`. `best_move` and each variation entry contain UCI and SAN strings. A time-limited search can set `stopped` and return the last completed result or a legal fallback at depth zero. On terminal positions `search` is `null`.
 
-Errors include `request_id` and an `error` object containing `code` and `message`. HTTP `400` means invalid input, `413` means the request exceeded 32 KiB, and `415` means the content type was incorrect. At most two calculations run concurrently per process. A busy server replies with `429` and `Retry-After`.
+Errors include `request_id` and an `error` object containing `code` and `message`. HTTP `400` means invalid input, `408` means the body took more than five seconds to arrive, `413` means the request exceeded 32 KiB, and `415` means the content type was incorrect. The server admits up to sixteen simultaneous body reads and two analysis jobs per process. A busy server replies with `429` and `Retry-After`. Every move in the native search result is independently replayed and validated in Rust before it is returned.
 
 ## Remote access
 
@@ -74,8 +76,7 @@ The default server accepts tokenless requests from the same computer. To accept 
 ## Tests and license
 
 ```sh
-python -m pip install '.[test]'
-python -m unittest discover -s tests -p test_api.py -v
+cargo test --locked --manifest-path rust-api/Cargo.toml
 ```
 
 jellyfish is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md) in the source distribution.

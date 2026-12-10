@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! jellyfish HTTP API. This module handles untrusted input in safe Rust.
+
+mod engine;
+mod position;
+
+use std::{
+    env,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Request, State},
+    http::{StatusCode, header, uri::Authority},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use engine::Engine;
+use position::{Game, color, fen, legal_uci, move_json, plan, soft_time};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use shakmaty::{Chess, EnPassantMode, Position};
+use subtle::ConstantTimeEq;
+use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
+use uuid::Uuid;
+
+const MAX_BODY: usize = 32 * 1024;
+
+struct App {
+    engine: Engine,
+    token_digest: Option<[u8; 32]>,
+    incoming: Arc<Semaphore>,
+    analysis: Arc<Semaphore>,
+}
+
+fn request_id() -> String {
+    Uuid::new_v4().simple().to_string()
+}
+
+fn reply(status: StatusCode, data: Value) -> Response {
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(data),
+    )
+        .into_response()
+}
+
+fn fail(id: &str, status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+    reply(
+        status,
+        json!({"request_id": id, "error": {"code": code, "message": message.into()}}),
+    )
+}
+
+fn bad_request(id: &str, message: impl Into<String>) -> Response {
+    fail(id, StatusCode::BAD_REQUEST, "invalid_request", message)
+}
+
+fn busy(id: &str, message: &str) -> Response {
+    let mut response = fail(id, StatusCode::TOO_MANY_REQUESTS, "busy", message);
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+    response
+}
+
+fn host_is_loopback(authority: &str) -> bool {
+    let Ok(authority) = authority.parse::<Authority>() else {
+        return false;
+    };
+    let host = authority.host().trim_matches(['[', ']']);
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+async fn authorize(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    if let Some(expected) = &app.token_digest {
+        let valid = request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split_once(' '))
+            .is_some_and(|(scheme, token)| {
+                let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+                scheme.eq_ignore_ascii_case("bearer") && bool::from(digest.ct_eq(expected))
+            });
+        if !valid {
+            let mut response = fail(
+                &request_id(),
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "A valid bearer token is required.",
+            );
+            response.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                header::HeaderValue::from_static("Bearer"),
+            );
+            return response;
+        }
+    } else {
+        let local = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .is_some_and(|addr| addr.ip().is_loopback());
+        let host = request
+            .headers()
+            .get(header::HOST)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if !local || !host_is_loopback(host) {
+            return fail(
+                &request_id(),
+                StatusCode::FORBIDDEN,
+                "loopback_only",
+                "Configure a bearer token for remote access.",
+            );
+        }
+    }
+    next.run(request).await
+}
+
+fn score(board: &Chess, value: i32) -> Value {
+    if value.abs() >= 29_000 {
+        let winner = if value > 0 {
+            board.turn()
+        } else {
+            !board.turn()
+        };
+        json!({"type": "mate", "plies": 30_000 - value.abs(), "winner": color(winner)})
+    } else {
+        json!({"type": "cp", "value": value})
+    }
+}
+
+fn respond(
+    engine: &Engine,
+    game: &Game,
+    analyze: bool,
+    cap: f64,
+    depth: i32,
+    id: &str,
+) -> Option<Value> {
+    let board = &game.board;
+    let outcome = game.outcome(true);
+    let board_fen = fen(board, EnPassantMode::Legal);
+    let evaluation = match outcome {
+        Some((_, "checkmate")) => -30_000,
+        Some(_) => 0,
+        None => engine.evaluate(&board_fen)?,
+    };
+    let mut data = json!({
+        "request_id": id,
+        "position": {"fen": board_fen, "turn": color(board.turn()), "in_check": board.is_check(),
+                     "result": outcome.map(|(result, _)| result), "termination": outcome.map(|(_, reason)| reason)},
+        "static_evaluation": score(board, evaluation),
+        "plan": null,
+    });
+    if analyze {
+        data["search"] = Value::Null;
+    }
+    if outcome.is_some() {
+        return Some(data);
+    }
+    let strategic = plan(board);
+    data["plan"] = strategic.json(board);
+    if analyze {
+        let search = engine.search(
+            &game.root_fen,
+            &game.history,
+            &strategic.hints(),
+            cap,
+            soft_time(board, cap),
+            depth,
+        )?;
+        let mut variation = Vec::with_capacity(search.variation.len());
+        let mut replay = board.clone();
+        for uci in search.variation {
+            let mv = legal_uci(&replay, &uci)?;
+            variation.push(move_json(&replay, mv));
+            replay.play_unchecked(mv);
+        }
+        data["search"] = json!({"best_move": variation.first()?, "variation": variation,
+            "score": score(board, search.score), "depth": search.depth, "nodes": search.nodes,
+            "elapsed_ms": search.elapsed_ms, "stopped": search.stopped});
+    }
+    Some(data)
+}
+
+async fn position(State(app): State<Arc<App>>, request: Request) -> Response {
+    let generated_id = request_id();
+    let media = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|raw| raw.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap_or_default();
+    if !media.trim().eq_ignore_ascii_case("application/json") {
+        return fail(
+            &generated_id,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "content_type",
+            "Send Content-Type: application/json.",
+        );
+    }
+    let analyze = request.uri().path() == "/v1/analyze";
+    let Ok(reading) = app.incoming.clone().try_acquire_owned() else {
+        return busy(&generated_id, "Too many requests are being read.");
+    };
+    let bytes = match timeout(Duration::from_secs(5), Bytes::from_request(request, &())).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(err)) if err.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return fail(
+                &generated_id,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                "The JSON body exceeds 32 KiB.",
+            );
+        }
+        Ok(Err(_)) => {
+            return fail(
+                &generated_id,
+                StatusCode::BAD_REQUEST,
+                "invalid_json",
+                "Could not read the JSON body.",
+            );
+        }
+        Err(_) => {
+            return fail(
+                &generated_id,
+                StatusCode::REQUEST_TIMEOUT,
+                "body_timeout",
+                "The request body took too long to arrive.",
+            );
+        }
+    };
+    let Ok(data) = serde_json::from_slice::<serde_json::Map<String, Value>>(&bytes) else {
+        return fail(
+            &generated_id,
+            StatusCode::BAD_REQUEST,
+            "invalid_json",
+            "Send a well-formed JSON object.",
+        );
+    };
+    drop(reading);
+    let id = match data.get("request_id") {
+        None => generated_id,
+        Some(Value::String(id))
+            if (1..=64).contains(&id.chars().count()) && !id.chars().any(char::is_control) =>
+        {
+            id.clone()
+        }
+        _ => {
+            return bad_request(
+                &generated_id,
+                "request_id must be 1–64 printable characters.",
+            );
+        }
+    };
+    let numeric = |key, default| data.get(key).map_or(Some(default), Value::as_u64);
+    let (cap, depth) = if analyze {
+        match (numeric("time_ms", 1000), numeric("max_depth", 64)) {
+            (Some(ms @ 50..=10000), Some(depth @ 1..=64)) => (ms as f64 / 1000.0, depth as i32),
+            _ => return bad_request(&id, "time_ms must be 50–10000 and max_depth must be 1–64."),
+        }
+    } else {
+        (1.0, 64)
+    };
+
+    let Ok(permit) = app.analysis.clone().try_acquire_owned() else {
+        return busy(&id, "Two requests are already running.");
+    };
+    let worker_id = id.clone();
+    match tokio::task::spawn_blocking(move || {
+        // The worker retains the slot through completion, including client disconnects.
+        let _permit = permit;
+        match Game::from_json(&data) {
+            Ok(game) => Ok(respond(&app.engine, &game, analyze, cap, depth, &worker_id)),
+            Err(message) => Err(message),
+        }
+    })
+    .await
+    {
+        Ok(Ok(Some(data))) => reply(StatusCode::OK, data),
+        Ok(Err(message)) => bad_request(&id, message),
+        _ => fail(
+            &id,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "engine_error",
+            "The chess engine could not complete the request.",
+        ),
+    }
+}
+
+fn engine_directory() -> PathBuf {
+    let relative = PathBuf::from("native/build");
+    if relative.is_dir() {
+        return relative;
+    }
+    if let Ok(exe) = env::current_exe() {
+        for prefix in exe.ancestors().skip(1).take(4) {
+            let directory = prefix.join(&relative);
+            if directory.is_dir() {
+                return directory;
+            }
+        }
+    }
+    relative
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut host = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let mut port = 8796;
+    let mut directory = engine_directory();
+    let mut args = env::args().skip(1);
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "-h" | "--help" => {
+                println!("Usage: jellyfish-api [--host IP] [--port PORT] [--engine-dir DIRECTORY]");
+                return Ok(());
+            }
+            "--host" => {
+                let supplied = args.next().ok_or("--host needs an IP address")?;
+                host = if supplied == "localhost" {
+                    IpAddr::V4(Ipv4Addr::LOCALHOST)
+                } else {
+                    supplied.parse()?
+                };
+            }
+            "--port" => port = args.next().ok_or("--port needs a value")?.parse()?,
+            "--engine-dir" => {
+                directory = PathBuf::from(args.next().ok_or("--engine-dir needs a path")?)
+            }
+            _ => return Err(format!("unknown argument: {flag}").into()),
+        }
+    }
+    if port == 0 {
+        return Err("--port must be 1–65535".into());
+    }
+    let token = env::var_os("JELLYFISH_API_TOKEN").or_else(|| env::var_os("SIMPLE_CAT_API_TOKEN"));
+    let token_digest = if let Some(token) = token {
+        let token = token
+            .to_str()
+            .ok_or("the API token must be printable ASCII")?;
+        if token.len() < 24 || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(
+                "the API token must have at least 24 printable ASCII characters without spaces"
+                    .into(),
+            );
+        }
+        Some(Sha256::digest(token.as_bytes()).into())
+    } else {
+        if !host.is_loopback() {
+            return Err(
+                "set JELLYFISH_API_TOKEN before listening on a non-loopback address".into(),
+            );
+        }
+        None
+    };
+
+    let app = Arc::new(App {
+        engine: Engine::load(&directory)?,
+        token_digest,
+        incoming: Arc::new(Semaphore::new(16)),
+        analysis: Arc::new(Semaphore::new(2)),
+    });
+    let router = Router::new()
+        .route(
+            "/v1/health",
+            get(|| async {
+                reply(
+                    StatusCode::OK,
+                    json!({"engine":"jellyfish","api_version":"v1","status":"ok"}),
+                )
+            }),
+        )
+        .route("/v1/plan", post(position))
+        .route("/v1/analyze", post(position))
+        .method_not_allowed_fallback(|| async {
+            fail(
+                &request_id(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "http_error",
+                "Method Not Allowed",
+            )
+        })
+        .fallback(|| async {
+            fail(
+                &request_id(),
+                StatusCode::NOT_FOUND,
+                "http_error",
+                "Not Found",
+            )
+        })
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::from_fn_with_state(app.clone(), authorize))
+        .with_state(app);
+    let listener = TcpListener::bind(SocketAddr::new(host, port)).await?;
+    println!(
+        "jellyfish API listening on http://{}",
+        listener.local_addr()?
+    );
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
+    Ok(())
+}
