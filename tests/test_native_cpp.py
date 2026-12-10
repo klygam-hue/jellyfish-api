@@ -214,21 +214,21 @@ class BackendSelectionTests(unittest.TestCase):
         _library.cache_clear()
         try:
             with patch('chess_engine.native_search._load_library', side_effect=OSError('Bad build')), patch.dict(
-                    os.environ, {'SIMPLE_CAT_BACKEND': 'auto'}), self.assertLogs('chess_engine.native_search', level='WARNING'):
+                    os.environ, {'JELLYFISH_BACKEND': 'auto'}), self.assertLogs('chess_engine.native_search', level='WARNING'):
                 self.assertIsInstance(create_engine(1), Engine)
         finally:
             _library.cache_clear()
 
     def test_python_backend_can_be_explicitly_selected(self):
-        with patch.dict(os.environ, {'SIMPLE_CAT_BACKEND': 'python'}):
+        with patch.dict(os.environ, {'JELLYFISH_BACKEND': 'python'}):
             self.assertIsInstance(create_engine(1), Engine)
 
     def test_missing_optional_build_uses_python(self):
         with patch('chess_engine.native_search._library', return_value=None), patch.dict(
-                os.environ, {'SIMPLE_CAT_BACKEND': 'auto'}):
+                os.environ, {'JELLYFISH_BACKEND': 'auto'}):
             self.assertIsInstance(create_engine(1), Engine)
         with patch('chess_engine.native_search._library', return_value=None), patch.dict(
-                os.environ, {'SIMPLE_CAT_BACKEND': 'cpp'}):
+                os.environ, {'JELLYFISH_BACKEND': 'cpp'}):
             with self.assertRaises(RuntimeError):
                 create_engine(1)
 

@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'simple_cat_native.dll' if os.name == 'nt' else 'libsimple_cat_native.so'
+NAME = 'jellyfish_native.dll' if os.name == 'nt' else 'libjellyfish_native.so'
 BUILD_REVISION = 3
 
 
@@ -22,7 +22,7 @@ def build():
     command = [compiler] if compiler else [str(local_zig), 'c++'] if local_zig.is_file() else None
     if command is None:
         raise SystemExit('Install a C++17 compiler, or Zig under tools/cpp-toolchain/ziglang.')
-    files = [ROOT/'native/simple_cat.cpp', ROOT/'native/vendor/chess.hpp']
+    files = [ROOT/'native/jellyfish.cpp', ROOT/'native/vendor/chess.hpp']
     source_hash = hashlib.sha256(b''.join(p.read_bytes() for p in files)).hexdigest()
     # Новое имя позволяет собрать обновление, пока Windows использует старую DLL.
     target = output / (Path(NAME).stem + '_' + source_hash[:12] + f'_r{BUILD_REVISION}' + Path(NAME).suffix)
@@ -36,7 +36,7 @@ def build():
                 return
         except (ValueError, OSError):
             pass
-    args = ['-std=c++17', '-O3', '-DNDEBUG', '-shared', str(ROOT / 'native/simple_cat.cpp'), '-o', str(target)]
+    args = ['-std=c++17', '-O3', '-DNDEBUG', '-shared', str(ROOT / 'native/jellyfish.cpp'), '-o', str(target)]
     if os.name != 'nt':
         args += ['-fPIC']
     elif local_zig.is_file() and compiler is None:

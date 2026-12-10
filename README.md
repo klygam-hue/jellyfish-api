@@ -1,6 +1,6 @@
-# Simple Cat API
+# jellyfish API
 
-Simple Cat exposes its chess engine through a stateless HTTP/JSON API. Send a position or a sequence of moves to get the side-to-move evaluation, its positional goal, and a searched move with a principal variation. The API uses the same planner as the game bot. Candidate moves describe the plan. The search compares legal replies and can select a different move for tactical reasons.
+jellyfish exposes its chess engine through a stateless HTTP/JSON API. Send a position or a sequence of moves to get the side-to-move evaluation, its positional goal, and a searched move with a principal variation. The API uses the same planner as the game bot. Candidate moves describe the plan. The search compares legal replies and can select a different move for tactical reasons.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ python -m pip install .
 python -m chess_engine.api
 ```
 
-The server listens on `http://127.0.0.1:8796` by default. Change the port with `--port`. The Python search core runs from the installed package. The optional C++ core can be built from a source checkout with a C++17 compiler using `python native/build.py`. Restart the server after building. Set `SIMPLE_CAT_BACKEND=python` to select the portable implementation explicitly.
+The server listens on `http://127.0.0.1:8796` by default. Change the port with `--port`. The Python search core runs from the installed package. The optional C++ core can be built from a source checkout with a C++17 compiler using `python native/build.py`. Restart the server after building. Set `JELLYFISH_BACKEND=python` to select the portable implementation explicitly.
 
 ## Requests
 
@@ -69,7 +69,7 @@ Errors include `request_id` and an `error` object containing `code` and `message
 
 ## Remote access
 
-The default server accepts tokenless requests from the same computer. To accept remote requests, set the `SIMPLE_CAT_API_TOKEN` environment variable to a strong random token of at least 24 printable ASCII characters without spaces, and select the interface with `--host`. Send `Authorization: Bearer <token>` with each request, including health checks. Use HTTPS at your reverse proxy to protect client requests and credentials in transit. A missing or invalid token receives `401`.
+The default server accepts tokenless requests from the same computer. To accept remote requests, set the `JELLYFISH_API_TOKEN` environment variable to a strong random token of at least 24 printable ASCII characters without spaces, and select the interface with `--host`. Send `Authorization: Bearer <token>` with each request, including health checks. Use HTTPS at your reverse proxy to protect client requests and credentials in transit. A missing or invalid token receives `401`.
 
 ## Tests and license
 
@@ -78,4 +78,4 @@ python -m pip install '.[test]'
 python -m unittest discover -s tests -p test_api.py -v
 ```
 
-Simple Cat is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md) in the source distribution.
+jellyfish is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md) in the source distribution.

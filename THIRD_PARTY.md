@@ -16,7 +16,7 @@ Pinned source: https://github.com/Disservin/chess-library/tree/430266434aeb42f19
 The commit and header checksum are recorded in `native/vendor/source.json`.
 The original copyright and license notices remain in the header and
 `native/vendor/CHESS_LIBRARY_LICENSE`. The search/evaluator in
-`native/simple_cat.cpp` are Simple Cat code under GPL-3.0-or-later.
+`native/jellyfish.cpp` are jellyfish code under GPL-3.0-or-later.
 
 ## Optional build toolchain and runtime
 

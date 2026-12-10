@@ -43,7 +43,7 @@ def _load_library():
     path = directory / name
     if not path.is_file():
         raise RuntimeError('Native binary is missing. Run python native/build.py.')
-    sources = [ROOT/'native/simple_cat.cpp', ROOT/'native/vendor/chess.hpp']
+    sources = [ROOT/'native/jellyfish.cpp', ROOT/'native/vendor/chess.hpp']
     if manifest['sources_sha256'] != hashlib.sha256(b''.join(p.read_bytes() for p in sources)).hexdigest():
         raise RuntimeError('C++ sources changed. Run python native/build.py.')
     if manifest['binary_sha256'] != hashlib.sha256(path.read_bytes()).hexdigest():
@@ -51,7 +51,7 @@ def _load_library():
     lib = ctypes.CDLL(str(path))
     lib.sc_abi_version.restype = ctypes.c_int
     if lib.sc_abi_version() != 1:
-        raise RuntimeError('Unsupported Simple Cat C++ ABI')
+        raise RuntimeError('Unsupported jellyfish C++ ABI')
     lib.sc_create.argtypes = [ctypes.c_int]
     lib.sc_create.restype = ctypes.c_void_p
     lib.sc_destroy.argtypes = [ctypes.c_void_p]
@@ -180,9 +180,9 @@ SearchEngine = PythonEngine | NativeEngine
 
 def create_engine(hash_mb=32, *, selective=True) -> SearchEngine:
     # Python остаётся переносимым вариантом, если C++ ещё не собран.
-    mode = os.environ.get('SIMPLE_CAT_BACKEND', 'auto')
+    mode = os.environ.get('JELLYFISH_BACKEND', os.environ.get('SIMPLE_CAT_BACKEND', 'auto'))
     if mode not in ('auto', 'python', 'cpp'):
-        raise ValueError('SIMPLE_CAT_BACKEND must be auto, python, or cpp')
+        raise ValueError('JELLYFISH_BACKEND must be auto, python, or cpp')
     if mode != 'python' and native_available():
         return NativeEngine(hash_mb, selective=selective)
     if mode == 'cpp':

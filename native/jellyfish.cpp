@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Собственный поиск Simple Cat. vendor/chess.hpp отвечает только за правила.
+// Собственный поиск jellyfish. vendor/chess.hpp отвечает только за правила.
 #include "vendor/chess.hpp"
 #include <algorithm>
 #include <array>
@@ -19,7 +19,7 @@
 #define SC_API extern "C" __attribute__((visibility("default")))
 #endif
 
-namespace simplecat {
+namespace jellyfish {
 using namespace chess;
 using Clock = std::chrono::steady_clock;
 constexpr int MATE = 30000, MATE_THRESHOLD = 29000, INF = 32000, MAX_PLY = 96;
@@ -443,31 +443,31 @@ uint64_t perft(Board& board, int depth) {
     for (auto m : moves) { board.makeMove(m); nodes += perft(board, depth-1); board.unmakeMove(m); }
     return nodes;
 }
-} // namespace simplecat
+} // namespace jellyfish
 
 // Узкий C ABI: Python передаёт строки и числа, C++ не зависит от Python ABI.
 // Исключения никогда не пересекают границу DLL; ошибки возвращаются строкой.
 SC_API int sc_abi_version() { return 1; }
-SC_API void* sc_create(int mb) { try { return new simplecat::Engine(mb); } catch (...) { return nullptr; } }
-SC_API void sc_destroy(void* engine) { delete static_cast<simplecat::Engine*>(engine); }
+SC_API void* sc_create(int mb) { try { return new jellyfish::Engine(mb); } catch (...) { return nullptr; } }
+SC_API void sc_destroy(void* engine) { delete static_cast<jellyfish::Engine*>(engine); }
 SC_API int sc_resize(void* engine, int mb) {
-    try { static_cast<simplecat::Engine*>(engine)->resize(mb); return 0; } catch (...) { return -1; }
+    try { static_cast<jellyfish::Engine*>(engine)->resize(mb); return 0; } catch (...) { return -1; }
 }
 SC_API void sc_clear(void* engine) {
-    auto e = static_cast<simplecat::Engine*>(engine);
-    std::fill(e->tt.begin(), e->tt.end(), simplecat::Entry{});
+    auto e = static_cast<jellyfish::Engine*>(engine);
+    std::fill(e->tt.begin(), e->tt.end(), jellyfish::Entry{});
 }
 SC_API int sc_search(void* engine, const char* fen, const char* moves, const char* roots, const char* hints,
                      double seconds, double soft, int depth, uint64_t nodes,
-                     simplecat::StopCallback stop, simplecat::InfoCallback info, int selective,
+                     jellyfish::StopCallback stop, jellyfish::InfoCallback info, int selective,
                      char* dest, size_t size) {
     try {
-        if (!engine || depth < 0 || depth >= simplecat::MAX_PLY || !std::isfinite(seconds)
+        if (!engine || depth < 0 || depth >= jellyfish::MAX_PLY || !std::isfinite(seconds)
                 || !std::isfinite(soft) || seconds < 0 || soft < 0 || soft > seconds)
             throw std::invalid_argument("Invalid native search limits");
-        auto text = static_cast<simplecat::Engine*>(engine)->search(fen, moves, roots, hints,
+        auto text = static_cast<jellyfish::Engine*>(engine)->search(fen, moves, roots, hints,
                           seconds, soft, depth, nodes, stop, info, selective != 0);
-        simplecat::output(text, dest, size); return 0;
+        jellyfish::output(text, dest, size); return 0;
     } catch (const std::exception& e) {
         if (dest && size) { std::strncpy(dest, e.what(), size-1); dest[size-1] = 0; }
         return -1;
@@ -476,17 +476,17 @@ SC_API int sc_search(void* engine, const char* fen, const char* moves, const cha
 SC_API int64_t sc_perft(const char* fen, int depth) {
     try {
         if (depth < 0 || depth > 8) return -1;
-        auto board = simplecat::load_board(fen); return int64_t(simplecat::perft(board, depth));
+        auto board = jellyfish::load_board(fen); return int64_t(jellyfish::perft(board, depth));
     } catch (...) { return -1; }
 }
 SC_API int sc_evaluate(const char* fen) {
-    try { return simplecat::evaluate(simplecat::load_board(fen)); } catch (...) { return 1000000; }
+    try { return jellyfish::evaluate(jellyfish::load_board(fen)); } catch (...) { return 1000000; }
 }
 SC_API int sc_legal(const char* fen, char* dest, size_t size) {
     try {
-        auto board = simplecat::load_board(fen); chess::Movelist moves;
+        auto board = jellyfish::load_board(fen); chess::Movelist moves;
         chess::movegen::legalmoves(moves, board); std::string text;
         for (auto m : moves) { if (!text.empty()) text += ' '; text += chess::uci::moveToUci(m); }
-        simplecat::output(text, dest, size); return 0;
+        jellyfish::output(text, dest, size); return 0;
     } catch (...) { return -1; }
 }

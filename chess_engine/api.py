@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stateless HTTP/JSON interface for the Simple Cat chess engine."""
+"""Stateless HTTP/JSON interface for the jellyfish chess engine."""
 
 import argparse
 import hmac
@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from . import BOT_NAME
 from .evaluation import evaluate
 from .native_search import create_engine
 from .position import parse_move, validated_board
@@ -144,7 +145,7 @@ def create_app(*, token=None):
         return response({"request_id": request_id, "error": {"code": code, "message": message}}, status, **headers)
 
     async def health(_request):
-        return response({"engine": "Simple Cat", "api_version": "v1", "status": "ok"})
+        return response({"engine": BOT_NAME, "api_version": "v1", "status": "ok"})
 
     async def position(request):
         request_id = uuid4().hex
@@ -209,9 +210,9 @@ def main(argv=None):
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8796)
     args = parser.parse_args(argv)
-    token = os.environ.get("SIMPLE_CAT_API_TOKEN")
+    token = os.environ.get("JELLYFISH_API_TOKEN", os.environ.get("SIMPLE_CAT_API_TOKEN"))
     if not _loopback(args.host) and not token:
-        parser.error("Set SIMPLE_CAT_API_TOKEN before listening on a non-loopback address.")
+        parser.error("Set JELLYFISH_API_TOKEN before listening on a non-loopback address.")
     if not 1 <= args.port <= 65535:
         parser.error("--port must be 1–65535.")
     try:
