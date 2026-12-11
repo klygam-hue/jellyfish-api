@@ -12,6 +12,8 @@ use libloading::Library;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+pub const MAX_DEPTH: i32 = 95;
+
 type Stop = Option<extern "C" fn() -> c_int>;
 type Info = Option<extern "C" fn(*const c_char)>;
 type SearchFn = unsafe extern "C" fn(

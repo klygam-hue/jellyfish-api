@@ -31,7 +31,7 @@ Send `Content-Type: application/json` with every POST request.
 | `moves` | Up to 512 legal moves from that position as UCI or SAN strings. The default is `[]`. Replay preserves repetition history. |
 | `request_id` | An optional printable string of 1–64 characters. The API echoes it or generates an ID. |
 | `time_ms` | Search time from 50 to 10,000 milliseconds. The default is 1,000. Applies to `/v1/analyze`. |
-| `max_depth` | Search depth from 1 to 64 plies. The default is 64. Applies to `/v1/analyze`. |
+| `max_depth` | Maximum search depth from 1 to 95 plies. Send `null` for Auto, or omit the field to use 64. Applies to `/v1/analyze`. |
 
 ```sh
 curl -sS http://127.0.0.1:8796/v1/analyze \
@@ -65,7 +65,7 @@ Invoke-RestMethod -Uri http://127.0.0.1:8796/v1/analyze -Method Post `
 - `position` contains the resulting `fen`, `turn`, `in_check`, `result`, and `termination`. An ongoing game has `null` for `result` and `termination`. The API treats claimable draws as terminal, as the playing bot does.
 - `static_evaluation` gives the engine score from the side to move before search. Scores are `{"type":"cp","value":35}` in centipawns or `{"type":"mate","plies":3,"winner":"white"}`. Positive centipawn scores favor the side to move. Mate distances count half-moves.
 - `plan` gives one strategic goal and up to five legal candidates. Its candidates can be empty in tactical positions. On terminal positions `plan` is `null`.
-- `search` appears on `/v1/analyze`. It contains `best_move`, `score`, `variation`, `depth`, `nodes`, `elapsed_ms`, and `stopped`. `best_move` and each variation entry contain UCI and SAN strings. A time-limited search can set `stopped` and return the last completed result or a legal fallback at depth zero. On terminal positions `search` is `null`.
+- `search` appears on `/v1/analyze`. It contains `best_move`, `score`, `variation`, `depth`, `max_depth`, `nodes`, `elapsed_ms`, and `stopped`. `depth` is the last completed iteration in plies, and `max_depth` is the requested limit or `null` for Auto. `best_move` and each variation entry contain UCI and SAN strings. Time limits, a forced mate, and stable lines can end the search early. A time-limited search can set `stopped` and return the last completed result or a legal fallback at depth zero. On terminal positions `search` is `null`.
 
 Errors include `request_id` and an `error` object containing `code` and `message`. HTTP `400` means invalid input, `408` means the body took more than five seconds to arrive, `413` means the request exceeded 32 KiB, and `415` means the content type was incorrect. The server admits up to sixteen simultaneous body reads and two analysis jobs per process. A busy server replies with `429` and `Retry-After`. Every move in the native search result is independently replayed and validated in Rust before it is returned.
 

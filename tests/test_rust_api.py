@@ -68,6 +68,19 @@ class RustApiTests(unittest.TestCase):
         self.assertEqual(data["plan"]["goal"], "develop")
         self.assertEqual(data["search"]["best_move"], data["search"]["variation"][0])
         self.assertEqual(data["search"]["depth"], 3)
+        self.assertEqual(data["search"]["max_depth"], 3)
+
+    def test_depth_choices_accept_auto_and_preserve_the_default(self):
+        terminal_in_one = "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1"
+        for options, expected in (({}, 64), ({"max_depth": None}, None), ({"max_depth": 95}, 95)):
+            with self.subTest(options=options):
+                status, data = self.request("/v1/analyze", {"fen": terminal_in_one, **options})
+                self.assertEqual(status, 200)
+                self.assertEqual(data["search"]["max_depth"], expected)
+                self.assertEqual(data["search"]["depth"], 1)
+        for invalid in (0, 96, 1.5, True, "8"):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.request("/v1/analyze", {"max_depth": invalid})[0], 400)
 
     def test_request_boundaries_reject_invalid_unauthorized_and_oversize_input(self):
         self.assertEqual(self.request("/v1/health", auth=False)[0], 401)

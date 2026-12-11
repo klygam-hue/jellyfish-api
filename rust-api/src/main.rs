@@ -21,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use engine::Engine;
+use engine::{Engine, MAX_DEPTH};
 use position::{Game, color, fen, legal_uci, move_json, plan, soft_time};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -142,12 +142,23 @@ fn score(board: &Chess, value: i32) -> Value {
     }
 }
 
+fn parse_search_depth(value: &Value) -> Result<Option<i32>, &'static str> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_u64()
+        .filter(|depth| (1..=MAX_DEPTH as u64).contains(depth))
+        .map(|depth| Some(depth as i32))
+        .ok_or("max_depth must be an integer from 1 to 95 or null.")
+}
+
 fn respond(
     engine: &Engine,
     game: &Game,
     analyze: bool,
     cap: f64,
-    depth: i32,
+    max_depth: Option<i32>,
     id: &str,
 ) -> Option<Value> {
     let board = &game.board;
@@ -180,7 +191,7 @@ fn respond(
             &strategic.hints(),
             cap,
             soft_time(board, cap),
-            depth,
+            max_depth.unwrap_or(0),
         )?;
         let mut variation = Vec::with_capacity(search.variation.len());
         let mut replay = board.clone();
@@ -190,7 +201,7 @@ fn respond(
             replay.play_unchecked(mv);
         }
         data["search"] = json!({"best_move": variation.first()?, "variation": variation,
-            "score": score(board, search.score), "depth": search.depth, "nodes": search.nodes,
+            "score": score(board, search.score), "depth": search.depth, "max_depth": max_depth, "nodes": search.nodes,
             "elapsed_ms": search.elapsed_ms, "stopped": search.stopped});
     }
     Some(data)
@@ -266,14 +277,20 @@ async fn position(State(app): State<Arc<App>>, request: Request) -> Response {
             );
         }
     };
-    let numeric = |key, default| data.get(key).map_or(Some(default), Value::as_u64);
-    let (cap, depth) = if analyze {
-        match (numeric("time_ms", 1000), numeric("max_depth", 64)) {
-            (Some(ms @ 50..=10000), Some(depth @ 1..=64)) => (ms as f64 / 1000.0, depth as i32),
-            _ => return bad_request(&id, "time_ms must be 50–10000 and max_depth must be 1–64."),
-        }
+    let (cap, max_depth) = if analyze {
+        let Some(ms @ 50..=10000) = data.get("time_ms").map_or(Some(1000), Value::as_u64) else {
+            return bad_request(&id, "time_ms must be an integer from 50 to 10000.");
+        };
+        let max_depth = match data
+            .get("max_depth")
+            .map_or(Ok(Some(64)), parse_search_depth)
+        {
+            Ok(depth) => depth,
+            Err(message) => return bad_request(&id, message),
+        };
+        (ms as f64 / 1000.0, max_depth)
     } else {
-        (1.0, 64)
+        (1.0, None)
     };
 
     let Ok(permit) = app.analysis.clone().try_acquire_owned() else {
@@ -284,7 +301,14 @@ async fn position(State(app): State<Arc<App>>, request: Request) -> Response {
         // The worker retains the slot through completion, including client disconnects.
         let _permit = permit;
         match Game::from_json(&data) {
-            Ok(game) => Ok(respond(&app.engine, &game, analyze, cap, depth, &worker_id)),
+            Ok(game) => Ok(respond(
+                &app.engine,
+                &game,
+                analyze,
+                cap,
+                max_depth,
+                &worker_id,
+            )),
             Err(message) => Err(message),
         }
     })
